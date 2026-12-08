@@ -49,6 +49,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -450,7 +451,7 @@ internal fun Shell(app: AppState) {
                 // iPhone and iPad: a swipe in from the left edge goes back, the page following the finger (iOS's own gesture)
                 val edge = remember { Animatable(0f) }
                 val edgeScope = rememberCoroutineScope()
-                val swipeBack = app.platform.name == "ios" && app.stack.size > 1 && cur !is Screen.Watch && cur !is Screen.Shorts
+                val swipeBack = app.platform.name == "ios" && app.stack.size > 1 && !app.fullscreen
                 key(cur) {
                   // a new page fades in: going forward it slides in from the right, going back from the
                   // left, a tab settles from a touch smaller (not the watch page or Shorts: a video
@@ -458,33 +459,16 @@ internal fun Shell(app: AppState) {
                   val move = remember { app.lastMove }
                   val shown = remember { Animatable(if (cur is Screen.Watch || cur is Screen.Shorts) 1f else 0f) }
                   LaunchedEffect(Unit) { shown.animateTo(1f, if (move == 0) tween(400, easing = Motion.out) else tween(Motion.MEDIUM, easing = Motion.emphasizedIn)) }
-                  Box(Modifier.fillMaxSize().then(if (swipeBack) Modifier.pointerInput(Unit) {
-                      val edgeW = 22.dp.toPx()
-                      awaitEachGesture {
-                          val down = awaitFirstDown(requireUnconsumed = false)
-                          if (down.position.x > edgeW) return@awaitEachGesture
-                          var x = 0f
-                          val vt = androidx.compose.ui.input.pointer.util.VelocityTracker()
-                          while (true) {
-                              val e = awaitPointerEvent()
-                              val ch = e.changes.firstOrNull { it.id == down.id } ?: break
-                              if (!ch.pressed) break
-                              x = (x + ch.position.x - ch.previousPosition.x).coerceAtLeast(0f)
-                              vt.addPosition(ch.uptimeMillis, ch.position)
-                              ch.consume()
-                              edgeScope.launch { edge.snapTo(x) }
-                          }
-                          val fling = vt.calculateVelocity().x
-                          edgeScope.launch {
-                              if (x > size.width / 3f || fling > 900f) {
-                                  edge.animateTo(size.width.toFloat(), tween(Motion.SHORT, easing = Motion.out))
-                                  app.back()
-                                  edge.snapTo(0f)
-                              } else edge.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 500f))
-                          }
+                  Box(Modifier.fillMaxSize().then(if (swipeBack) Modifier.edgeSwipe({ edgeScope.launch { edge.snapTo(it) } }) { go ->
+                      edgeScope.launch {
+                          if (go) {
+                              edge.animateTo(1f, tween(Motion.SHORT, easing = Motion.out))
+                              app.back()
+                              edge.snapTo(0f)
+                          } else edge.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 500f))
                       }
                   } else Modifier).graphicsLayer {
-                      translationX = edge.value
+                      translationX = edge.value * size.width
                       // Android's predictive back: the page draws in a little and leans away from the edge being swiped
                       val peek = if (app.stack.size > 1) app.backPeek else 0f
                       if (peek > 0f) {
@@ -549,6 +533,34 @@ internal fun Shell(app: AppState) {
     }
     if (sheet && cur !is Screen.Shorts) WatchSheet(app, expanded = now is Screen.Watch, barPx = barPx)
     if (guideOver && deskBar) GuideOverlay(app, cur, root, tabs(app, phone = false)) { guideOver = false }
+    }
+}
+
+internal fun Modifier.edgeSwipe(move: (Float) -> Unit, end: (go: Boolean) -> Unit) = pointerInput(Unit) {
+    val edgeW = 22.dp.toPx()
+    val slop = viewConfiguration.touchSlop
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        if (down.position.x > edgeW) return@awaitEachGesture
+        var x = 0f
+        var y = 0f
+        var mine = false
+        val vt = androidx.compose.ui.input.pointer.util.VelocityTracker()
+        while (true) {
+            val ch = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+            if (!ch.pressed) break
+            x = (x + ch.position.x - ch.previousPosition.x).coerceAtLeast(0f)
+            y += ch.position.y - ch.previousPosition.y
+            vt.addPosition(ch.uptimeMillis, ch.position)
+            if (!mine) {
+                if (kotlin.math.abs(y) > maxOf(x, slop)) return@awaitEachGesture
+                if (x <= slop) continue
+                mine = true
+            }
+            ch.consume()
+            move(x / size.width)
+        }
+        if (mine) end(x > size.width / 3f || vt.calculateVelocity().x > 900f)
     }
 }
 
