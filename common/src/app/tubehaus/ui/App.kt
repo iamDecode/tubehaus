@@ -33,6 +33,9 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -355,15 +358,22 @@ internal fun Shell(app: AppState) {
             }
         }
     }
+    val topScroll = TopAppBarDefaults.enterAlwaysScrollBehavior(canScroll = { showTop })
     LaunchedEffect(now) {
         navShown = true
+        topScroll.state.heightOffset = 0f
         // Shorts has its own player; a video playing in the background stops
         if (now is Screen.Shorts) app.playback.close()
     }
     val dens = LocalDensity.current
     Box(Modifier.fillMaxSize().onSizeChanged { shellWidth = with(dens) { it.width.toDp() } }) {
     Scaffold(
-        topBar = { if (showTop) AnimatedVisibility(navShown || !autoHide, enter = expandVertically(), exit = shrinkVertically()) { TopBar(app, if (deskBar) deskMenu else if (railCollapsed) unfold else null, page = cur, depth = if (sheet) app.stack.count { it !is Screen.Watch } else app.stack.size, tabs = !railShown) } },
+        topBar = { if (showTop) Box(Modifier.clipToBounds().layout { m, c ->
+            val p = m.measure(c)
+            topScroll.state.heightOffsetLimit = -p.height.toFloat()
+            val h = p.height + topScroll.state.heightOffset.roundToInt()
+            layout(p.width, h) { p.place(0, h - p.height) }
+        }) { TopBar(app, if (deskBar) deskMenu else if (railCollapsed) unfold else null, page = cur, depth = if (sheet) app.stack.count { it !is Screen.Watch } else app.stack.size, tabs = !railShown) } },
         bottomBar = {
             Column {
                 // the mini player rises from the bottom edge and sinks back into it (phones, tablets, TVs;
@@ -390,7 +400,7 @@ internal fun Shell(app: AppState) {
         },
         snackbarHost = { SnackbarHost(app.snackbar) },
     ) { pad ->
-        Row(Modifier.fillMaxSize().padding(pad).let { if (autoHide) it.nestedScroll(navScroll) else it }) {
+        Row(Modifier.fillMaxSize().padding(pad).let { if (autoHide) it.nestedScroll(navScroll).nestedScroll(topScroll.nestedScrollConnection) else it }) {
             // tablets: the side rail steps aside while watching, so the video gets the room
             if (guideShown) DeskGuide(app, cur, root, tabs(app, phone = false))
             else if (railShown) AnimatedVisibility(navShown || !autoHide, enter = expandHorizontally(), exit = shrinkHorizontally()) {
