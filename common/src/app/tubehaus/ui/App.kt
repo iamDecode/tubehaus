@@ -49,7 +49,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -540,20 +539,20 @@ internal fun Modifier.edgeSwipe(move: (Float) -> Unit, end: (go: Boolean) -> Uni
     val edgeW = 22.dp.toPx()
     val slop = viewConfiguration.touchSlop
     awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        if (down.position.x > edgeW) return@awaitEachGesture
+        val down = awaitFirstDown(requireUnconsumed = false)
+        if (down.isConsumed || down.position.x > edgeW) return@awaitEachGesture
         var x = 0f
         var y = 0f
         var mine = false
         val vt = androidx.compose.ui.input.pointer.util.VelocityTracker()
         while (true) {
-            val ch = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+            val ch = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
             if (!ch.pressed) break
             x = (x + ch.position.x - ch.previousPosition.x).coerceAtLeast(0f)
             y += ch.position.y - ch.previousPosition.y
             vt.addPosition(ch.uptimeMillis, ch.position)
             if (!mine) {
-                if (kotlin.math.abs(y) > maxOf(x, slop)) return@awaitEachGesture
+                if (ch.isConsumed || kotlin.math.abs(y) > maxOf(x, slop)) return@awaitEachGesture
                 if (x <= slop) continue
                 mine = true
             }
